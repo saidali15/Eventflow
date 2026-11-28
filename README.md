@@ -2,7 +2,38 @@
 
 **Reliable events. Intelligent delivery.**
 
-EventFlow is a multi-tenant event ingestion and webhook routing foundation. Publish business, payment, device, or infrastructure events using an environment credential. PostgreSQL durably records the event and one pending delivery for each active exact-match destination. The React console shows routing, history, analytics and platform capabilities.
+EventFlow is a multi-tenant event ingestion and webhook delivery platform. Publishers send business, device, or infrastructure events using environment-scoped keys. The React console shows event streams, subscription routing, delivery attempts, replay, and operational analytics.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Publisher[Event publisher] --> Gateway[Caddy gateway]
+    Console[React console] --> Gateway
+    Gateway --> API[FastAPI]
+    API -->|Event + deliveries + outbox in one commit| DB[(PostgreSQL)]
+    API -. Publishing limit .-> Redis[(Redis)]
+    DB -->|Due outbox rows| Relay[Outbox relay]
+    Relay -->|Persistent jobs with publisher confirms| Rabbit[RabbitMQ]
+    Rabbit --> Worker[Delivery worker]
+    Worker -->|Signed webhook| Receiver[Customer receiver]
+    Worker -->|Attempts and retry schedule| DB
+    Worker -->|Terminal failures| Dead[Dead-letter queue]
+    Relay -. Heartbeat .-> Redis
+    Worker -. Heartbeat .-> Redis
+```
+
+The API returns HTTP 202 after PostgreSQL commits. The relay publishes jobs from the outbox. Workers record attempts before acknowledging messages. Transient failures receive a scheduled retry, and an admin can replay a terminally failed delivery. The receiver should deduplicate by delivery ID because a request can be sent again after a crash.
+
+## Run with Docker Compose
+
+Copy `deploy/staging.env.example` to `deploy/staging.env`, set independent credentials, and configure the HTTPS receiver hosts you control. Then run:
+
+```sh
+docker compose --env-file deploy/staging.env -f deploy/compose.yaml up -d --build
+```
+
+Open [the local console](http://localhost) and check [API readiness](http://localhost/health/ready). The staging stack is loopback-bound by default. See the [deployment guide](docs/staging-deployment.md) for public deployment requirements and the [delivery guide](docs/webhook-delivery.md) for the receiver contract.
 
 ## Local development
 
