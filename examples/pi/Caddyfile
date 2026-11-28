@@ -1,0 +1,10 @@
+{$EVENTFLOW_RECEIVER_HOST} {
+    @hook path /webhooks/eventflow /health/live
+    handle @hook {
+        request_body {
+            max_size 2MiB
+        }
+        reverse_proxy 127.0.0.1:8081
+    }
+    respond 404
+}

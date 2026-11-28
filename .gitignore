@@ -1,0 +1,24 @@
+.env
+.env.local
+.venv/
+*.egg-info/
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+playwright-report/
+test-results/
+.pg*/
+.venv-local/
+.pg-test.log
+deploy/staging.env
+*.sqlite3
+*.sqlite3-*
+/pi/settings.ini
+
+# Local playground and console artifacts
+/playground/
+/cls
+/docker
+/backend/cd

@@ -1,0 +1,111 @@
+name: eventflow
+x-backend: &backend
+  build:
+    context: ../backend
+    dockerfile: Dockerfile
+  environment: &backend-env
+    APP_ENV: "${APP_ENV:-development}"
+    DATABASE_URL: "postgresql+asyncpg://eventflow:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/eventflow"
+    JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET}"
+    API_KEY_PEPPER: "${API_KEY_PEPPER:?Set API_KEY_PEPPER}"
+    CORS_ORIGINS: "${CORS_ORIGINS:?Set the gateway origin as a JSON array}"
+    RABBITMQ_URL: "${RABBITMQ_URL:-amqp://eventflow:${RABBITMQ_PASSWORD}@rabbitmq:5672/eventflow}"
+    REDIS_URL: "redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/0"
+    WEBHOOK_DOCKER_RECEIVER: "${WEBHOOK_DOCKER_RECEIVER:-false}"
+    WEBHOOK_SIGNING_KEY: "${WEBHOOK_SIGNING_KEY:?Set WEBHOOK_SIGNING_KEY}"
+    WEBHOOK_ALLOWED_HOSTS: "${WEBHOOK_ALLOWED_HOSTS:?Set WEBHOOK_ALLOWED_HOSTS}"
+    GATEWAY_CONFIGURED: "true"
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: eventflow
+      POSTGRES_USER: eventflow
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U eventflow -d eventflow]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4
+    environment:
+      RABBITMQ_DEFAULT_USER: eventflow
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}"
+      RABBITMQ_DEFAULT_VHOST: eventflow
+    volumes: [rabbit-data:/var/lib/rabbitmq]
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Set REDIS_PASSWORD}"
+    command: [sh, -c, 'exec redis-server --requirepass "$$REDIS_PASSWORD" --maxmemory 128mb --maxmemory-policy noeviction']
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: [python, -m, alembic, upgrade, head]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *backend
+    command: [python, -m, uvicorn, "app.main:app", --host, 0.0.0.0, --port, "8000", --no-access-log]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  relay:
+    <<: *backend
+    command: [python, -m, app.dispatch, relay]
+    depends_on: &dispatch-dependencies
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    <<: *backend
+    command: [python, -m, app.dispatch, worker]
+    depends_on: *dispatch-dependencies
+
+  gateway:
+    build:
+      context: ..
+      dockerfile: deploy/Gateway.Dockerfile
+    environment:
+      SITE_ADDRESS: "${SITE_ADDRESS:-http://localhost}"
+    volumes:
+      - gateway-data:/data
+      - gateway-config:/config
+    ports:
+      - "${GATEWAY_BIND:-127.0.0.1}:80:80"
+      - "${GATEWAY_BIND:-127.0.0.1}:443:443"
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  rabbit-data:
+  gateway-data:
+  gateway-config:

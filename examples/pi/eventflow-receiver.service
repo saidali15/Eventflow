@@ -1,0 +1,21 @@
+[Unit]
+Description=EventFlow signed webhook receiver
+After=network.target
+
+[Service]
+User=eventflow-receiver
+Group=eventflow-receiver
+EnvironmentFile=/etc/eventflow-receiver.env
+Environment=EVENTFLOW_INBOX=/var/lib/eventflow-receiver/inbox.sqlite3
+StateDirectory=eventflow-receiver
+ExecStart=/usr/bin/python3 /opt/eventflow-pi/receiver.py
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/eventflow-receiver
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
